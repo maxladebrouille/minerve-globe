@@ -1,0 +1,362 @@
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+const $ = (s, r = document) => r.querySelector(s);
+
+/* ------------------------------------------------------------------ vocab */
+const TYPE_LABEL = {
+  vc: 'Venture', pe: 'Private Equity', cvc: 'Corporate VC', family_office: 'Family Office',
+  accelerator: 'Accelerator', impact: 'Impact', institutional: 'Institutional',
+  angel_network: 'Angel Network', angel: 'Angel', 'angel-network': 'Angel Network',
+  other: 'Other', crossover: 'Crossover', foundation: 'Foundation', fund_of_funds: 'Fund of Funds',
+  govt_fund: 'Government', grant_agency: 'Grant Agency', growth: 'Growth', lender: 'Lender',
+  platform: 'Platform', venture_studio: 'Venture Studio', incubator: 'Incubator',
+  'micro-vc': 'Micro-VC', studio: 'Studio',
+};
+const slug = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+const cap = (s) => (s || '').replace(/\b\w/g, (c) => c.toUpperCase());
+const typeLabel = (t) => (t ? TYPE_LABEL[t] || cap(t.replace(/[_-]/g, ' ')) : '—');
+
+const STAGE_MAP = {
+  seed: 'Seed', preseed: 'Pre-Seed', 'pre-seed': 'Pre-Seed', 'series-a': 'Series A',
+  'series-a2': 'Series A', 'series-b': 'Series B', 'series-b2': 'Series B', 'series-c': 'Series C',
+  'series-c-plus': 'Series C', 'series-d': 'Series D', growth: 'Growth', venture: 'Venture',
+  'pre-ipo': 'Pre-IPO', early: 'Early', late: 'Late', 'sector-agnostic': 'Sector Agnostic',
+};
+const canonStage = (s) => slug(s) || 'other';
+const stageLabel = (s) => STAGE_MAP[slug(s)] || cap(s || '');
+
+const fmtMoney = (v) => {
+  if (v == null || v === '' || isNaN(v)) return null;
+  v = Number(v);
+  if (!v) return '$0';
+  if (v >= 1e9) return '$' + +(v / 1e9).toFixed(v >= 1e10 ? 0 : 1) + 'B';
+  if (v >= 1e6) return '$' + +(v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M';
+  if (v >= 1e3) return '$' + Math.round(v / 1e3) + 'k';
+  return '$' + v;
+};
+
+/* ------------------------------------------------------------------ style */
+const MAP_STYLE = {
+  version: 8,
+  name: 'Minerve',
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: { ofm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+  layers: [
+    { id: 'bg', type: 'background', paint: { 'background-color': '#0b1614' } },
+    {
+      id: 'landcover', type: 'fill', source: 'ofm', 'source-layer': 'landcover',
+      filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass', 'scrub', 'farmland', 'snow', 'ice']]],
+      paint: { 'fill-color': '#16241f', 'fill-opacity': 0.5 },
+    },
+    { id: 'water', type: 'fill', source: 'ofm', 'source-layer': 'water', paint: { 'fill-color': '#0a1514' } },
+    {
+      id: 'coast', type: 'line', source: 'ofm', 'source-layer': 'water',
+      paint: { 'line-color': 'rgba(247,245,239,0.09)', 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.5, 6, 1] },
+    },
+    {
+      id: 'country', type: 'line', source: 'ofm', 'source-layer': 'boundary',
+      filter: ['==', ['get', 'admin_level'], 2],
+      paint: { 'line-color': 'rgba(247,245,239,0.15)', 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.5, 4, 1, 8, 1.6] },
+    },
+    {
+      id: 'place-country', type: 'symbol', source: 'ofm', 'source-layer': 'place',
+      filter: ['==', ['get', 'class'], 'country'],
+      layout: {
+        'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 1, 9, 4, 12], 'text-transform': 'uppercase',
+        'text-letter-spacing': 0.22, 'text-max-width': 6,
+      },
+      paint: { 'text-color': 'rgba(247,245,239,0.32)', 'text-halo-color': 'rgba(10,21,20,0.7)', 'text-halo-width': 1 },
+    },
+    {
+      id: 'place-city', type: 'symbol', source: 'ofm', 'source-layer': 'place',
+      filter: ['in', ['get', 'class'], ['literal', ['city', 'town']]],
+      layout: {
+        'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 9, 13], 'text-max-width': 7,
+        'text-offset': [0, 0.35], 'text-anchor': 'top',
+      },
+      paint: { 'text-color': 'rgba(247,245,239,0.5)', 'text-halo-color': 'rgba(10,21,20,0.8)', 'text-halo-width': 1 },
+    },
+  ],
+};
+
+/* ------------------------------------------------------------------ state */
+let active = 'funds';
+const DATA = { funds: [], investors: [] };
+let COUNTRY = {};
+let current = [];
+const F = { q: '', type: '', country: '', stage: '' };
+let map;
+
+const pass = (d) => {
+  if (F.q && !d.n.toLowerCase().includes(F.q)) return false;
+  if (F.type && d.t !== F.type) return false;
+  if (F.country && d.c !== F.country) return false;
+  if (F.stage && !(d.st || []).some((s) => canonStage(s) === F.stage)) return false;
+  return true;
+};
+
+const fc = (arr) => ({
+  type: 'FeatureCollection',
+  features: arr.map((d, i) => ({
+    type: 'Feature',
+    properties: { i, n: d.n, t: d.t || '', c: d.c || '' },
+    geometry: { type: 'Point', coordinates: [d.lo, d.la] },
+  })),
+});
+
+/* ------------------------------------------------------------------ map */
+function initMap() {
+  map = new maplibregl.Map({
+    container: 'map', style: MAP_STYLE, center: [8, 24], zoom: 1.8, minZoom: 0.6, maxZoom: 12,
+    attributionControl: false, dragRotate: false,
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+  window.__map = map; // debug handle
+
+  map.on('load', () => {
+    try { map.setProjection({ type: 'globe' }); } catch (e) { /* older build */ }
+    map.addSource('pts', {
+      type: 'geojson', data: fc([]), cluster: true, clusterRadius: 46, clusterMaxZoom: 5, clusterMinPoints: 2,
+    });
+    map.addLayer({
+      id: 'pt-halo', type: 'circle', source: 'pts', filter: ['!', ['has', 'point_count']],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 4, 5, 10, 10, 26],
+        'circle-color': '#FBE7CE', 'circle-opacity': 0.12, 'circle-blur': 1,
+      },
+    });
+    map.addLayer({
+      id: 'pt', type: 'circle', source: 'pts', filter: ['!', ['has', 'point_count']],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 1.3, 4, 2.6, 8, 4.2, 12, 7],
+        'circle-color': '#FBE7CE', 'circle-opacity': 0.92,
+        'circle-stroke-color': 'rgba(10,21,20,0.55)', 'circle-stroke-width': 0.4,
+      },
+    });
+    map.addLayer({
+      id: 'cl', type: 'circle', source: 'pts', filter: ['has', 'point_count'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 12, 3, 18, 6, 26],
+        'circle-color': 'rgba(251,231,206,0.10)', 'circle-stroke-color': '#FBE7CE', 'circle-stroke-width': 1.2,
+      },
+    });
+    map.addLayer({
+      id: 'cl-n', type: 'symbol', source: 'pts', filter: ['has', 'point_count'],
+      layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 11.5 },
+      paint: { 'text-color': '#FBE7CE' },
+    });
+
+    wire();
+    refresh();
+    spin();
+  });
+}
+
+const popup = () => {
+  if (!map._mvnPopup) {
+    map._mvnPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
+  }
+  return map._mvnPopup;
+};
+
+function wire() {
+  map.on('click', 'pt', (e) => openCard(current[e.features[0].properties.i]));
+  map.on('mouseenter', 'pt', (e) => {
+    map.getCanvas().style.cursor = 'pointer';
+    const p = e.features[0].properties;
+    popup().setLngLat(e.features[0].geometry.coordinates).setHTML(`<b>${p.n}</b>`).addTo(map);
+  });
+  map.on('mouseleave', 'pt', () => { map.getCanvas().style.cursor = ''; popup().remove(); });
+  map.on('click', 'cl', (e) => {
+    const f = map.queryRenderedFeatures(e.point, { layers: ['cl'] })[0];
+    if (!f) return;
+    map.getSource('pts').getClusterExpansionZoom(f.properties.cluster_id)
+      .then((z) => map.easeTo({ center: f.geometry.coordinates, zoom: z + 0.2 }));
+  });
+  map.on('mouseenter', 'cl', () => { map.getCanvas().style.cursor = 'zoom-in'; });
+  map.on('mouseleave', 'cl', () => { map.getCanvas().style.cursor = ''; });
+  map.on('click', (e) => {
+    const hits = map.queryRenderedFeatures(e.point, { layers: ['pt', 'cl'] });
+    if (!hits.length) closeCard();
+  });
+}
+
+function refresh() {
+  current = DATA[active].filter(pass);
+  const src = map && map.getSource('pts');
+  if (src) src.setData(fc(current));
+  $('#count').textContent = current.length.toLocaleString('en-US');
+  $('#count-lbl').textContent = active === 'funds' ? 'funds' : 'investors';
+}
+
+/* ------------------------------------------------------------------ filters */
+function buildFilters() {
+  const arr = DATA[active];
+  const tCount = {};
+  arr.forEach((d) => { if (d.t) tCount[d.t] = (tCount[d.t] || 0) + 1; });
+  const types = Object.entries(tCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  $('#f-type').innerHTML =
+    `<button class="chip${F.type === '' ? ' on' : ''}" data-type="">All</button>` +
+    types.map(([t]) => `<button class="chip${F.type === t ? ' on' : ''}" data-type="${t}">${typeLabel(t)}</button>`).join('');
+
+  const cCount = {};
+  arr.forEach((d) => { if (d.c) cCount[d.c] = (cCount[d.c] || 0) + 1; });
+  const countries = Object.entries(cCount).sort((a, b) => b[1] - a[1]).slice(0, 30);
+  $('#f-country').innerHTML =
+    `<option value="">All countries</option>` +
+    countries.map(([c, n]) => `<option value="${c}"${F.country === c ? ' selected' : ''}>${COUNTRY[c] || c} · ${n}</option>`).join('');
+
+  const sCount = {};
+  arr.forEach((d) => (d.st || []).forEach((s) => { const k = canonStage(s); sCount[k] = (sCount[k] || 0) + 1; }));
+  const stages = Object.entries(sCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  $('#f-stage').innerHTML =
+    stages.map(([s]) => `<button class="chip${F.stage === s ? ' on' : ''}" data-stage="${s}">${stageLabel(s)}</button>`).join('');
+}
+
+function bindUI() {
+  $('#f-type').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-type]'); if (!b) return;
+    F.type = b.dataset.type; buildFilters(); refresh();
+  });
+  $('#f-stage').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-stage]'); if (!b) return;
+    F.stage = F.stage === b.dataset.stage ? '' : b.dataset.stage; buildFilters(); refresh();
+  });
+  $('#f-country').addEventListener('change', (e) => { F.country = e.target.value; refresh(); });
+  let t;
+  $('#q').addEventListener('input', (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => { F.q = e.target.value.trim().toLowerCase(); refresh(); }, 120);
+  });
+  $('#reset').addEventListener('click', () => {
+    F.q = ''; F.type = ''; F.country = ''; F.stage = '';
+    $('#q').value = ''; buildFilters(); refresh();
+  });
+  $('#seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-layer]'); if (!b) return;
+    setLayer(b.dataset.layer);
+  });
+}
+
+function setLayer(kind) {
+  if (kind === active) return;
+  active = kind;
+  document.querySelectorAll('.seg-btn').forEach((b) => {
+    const on = b.dataset.layer === kind;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  F.type = ''; F.country = ''; F.stage = '';
+  $('#q').placeholder = `Search ${kind}…`;
+  $('#leg-label').textContent = kind;
+  $('#panel').hidden = false;
+  closeCard();
+  buildFilters();
+  refresh();
+}
+
+/* ------------------------------------------------------------------ card */
+function closeCard() { const c = $('#card'); if (c) c.hidden = true; }
+
+function openCard(d) {
+  if (!d) return;
+  const isFund = active === 'funds';
+  const row = (k, v) => (v ? `<div class="kv"><div class="kv-k">${k}</div><div class="kv-v">${v}</div></div>` : '');
+  const stages = (d.st || []).map(stageLabel).join(', ');
+  const sectors = (d.se || []).map(cap).join(', ');
+  const country = COUNTRY[d.c] || d.c || '';
+  let body = '';
+  if (isFund) {
+    if (d.cmin || d.cmax) body += row('Check', `${fmtMoney(d.cmin) || '—'} – ${fmtMoney(d.cmax) || '—'}`);
+    body += row('Thesis', stages || '—');
+    body += row('Sectors', sectors);
+    body += row('Founded', d.y);
+    body += row('Portfolio', d.pc ? d.pc.toLocaleString('en-US') + ' companies' : '');
+    body += row('Exits', d.ex ? d.ex.toLocaleString('en-US') : '');
+    body += row('Led rounds', d.led ? d.led.toLocaleString('en-US') : '');
+  } else {
+    body += row('AUM', fmtMoney(d.aum));
+    body += row('Fund', d.fn ? `${d.fn}${d.fs ? ' · ' + fmtMoney(d.fs) : ''}` : fmtMoney(d.fs));
+    body += row('Stages', stages);
+    body += row('Sectors', sectors);
+    body += row('Founded', d.y);
+    body += row('Portfolio', (d.pf || []).join(', '));
+    body += row('Partners', (d.pt || []).join(', '));
+    body += row('Notes', d.desc);
+  }
+  const link = d.w
+    ? `<a class="card-link" href="${d.w}" target="_blank" rel="noopener">Website ↗</a>`
+    : d.d
+      ? `<a class="card-link" href="https://${d.d}" target="_blank" rel="noopener">${d.d} ↗</a>`
+      : '';
+  $('#card').innerHTML = `
+    <div class="card-head">
+      <div>
+        <div class="card-kind">${isFund ? 'Fund' : 'Investor'} · ${typeLabel(d.t)}</div>
+        <div class="card-name">${d.n}</div>
+        <div class="card-city">${[d.ci, country].filter(Boolean).join(' · ')}</div>
+      </div>
+      <button class="card-x" id="card-x" aria-label="Close">×</button>
+    </div>
+    <div class="card-body">${body}${link}</div>`;
+  $('#card').hidden = false;
+  $('#card-x').onclick = closeCard;
+}
+
+/* ------------------------------------------------------------------ spin */
+let spinOn = true;
+function spin() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let last = performance.now();
+  const step = (now) => {
+    const dt = now - last; last = now;
+    if (spinOn && !document.hidden) {
+      const d = Math.min(dt, 64); // clamp so a slow frame never stalls the spin
+      const c = map.getCenter();
+      map.setCenter([c.lng + (d / 1000) * 2.4, c.lat]);
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  map.on('mousedown', () => { spinOn = false; });
+  map.on('touchstart', () => { spinOn = false; });
+  map.on('wheel', () => { spinOn = false; });
+}
+
+/* ------------------------------------------------------------------ boot */
+function stats() {
+  const cset = new Set([...DATA.funds.map((d) => d.c), ...DATA.investors.map((d) => d.c)]);
+  cset.delete('');
+  $('#stats').innerHTML = `
+    <div class="stat"><b>${DATA.funds.length.toLocaleString('en-US')}</b><span>Funds</span></div>
+    <div class="stat"><b>${DATA.investors.length.toLocaleString('en-US')}</b><span>Investors</span></div>
+    <div class="stat"><b>${cset.size}</b><span>Countries</span></div>`;
+}
+
+async function boot() {
+  $('#credits').innerHTML =
+    `Sources: <a href="https://github.com/fundraisingfox/data" target="_blank" rel="noopener">fundraisingfox</a> · ` +
+    `<a href="https://vclist.org" target="_blank" rel="noopener">vclist.org</a> (CC BY 4.0) · ` +
+    `Tiles <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` +
+    `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · ` +
+    `<a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre</a>`;
+  try {
+    const [f, i, c] = await Promise.all([
+      fetch('/data/funds.json').then((r) => r.json()),
+      fetch('/data/investors.json').then((r) => r.json()),
+      fetch('/data/countries.json').then((r) => r.json()),
+    ]);
+    DATA.funds = f; DATA.investors = i; COUNTRY = c;
+  } catch (e) {
+    console.error('data load failed', e);
+  }
+  stats();
+  initMap();
+  bindUI();
+  buildFilters();
+}
+
+boot();

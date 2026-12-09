@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <title>Minerve Globe — The VCs, mapped</title>
+    <meta name="description" content="Every venture fund and investor on one living globe. Filter by type, headquarters, stage and sector." />
+    <meta property="og:title" content="Minerve Globe — The VCs, mapped" />
+    <meta property="og:description" content="Every venture fund and investor on one living globe." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="/brand/minerve-mark.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <header class="head">
+      <a class="brand" href="https://minerve-newsletter.vercel.app" target="_blank" rel="noopener">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">MINERVE</span><span class="brand-tag">GLOBE</span>
+      </a>
+      <div class="head-right">
+        <div class="seg" id="seg" role="tablist" aria-label="Layer">
+          <button class="seg-btn on" data-layer="funds" role="tab" aria-selected="true">Funds</button>
+          <button class="seg-btn" data-layer="investors" role="tab" aria-selected="false">Investors</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1 id="hero-h">The VCs,<br /><em>mapped</em>.</h1>
+      <p class="hero-sub" id="hero-sub">Every venture fund and investor, on one living globe.</p>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="panel-top">
+        <div class="count"><b id="count">0</b> <span id="count-lbl">funds</span></div>
+      </div>
+      <input id="q" class="search" type="search" placeholder="Search funds…" autocomplete="off" />
+      <div class="fgroup">
+        <div class="fgroup-t">Type</div>
+        <div class="chips" id="f-type"></div>
+      </div>
+      <div class="fgroup">
+        <div class="fgroup-t">Headquarters</div>
+        <select id="f-country" class="select"></select>
+      </div>
+      <div class="fgroup">
+        <div class="fgroup-t">Stage</div>
+        <div class="chips" id="f-stage"></div>
+      </div>
+      <button class="reset" id="reset">↺ Reset filters</button>
+    </aside>
+
+    <div class="legend">
+      <span class="legend-l"><i class="dot"></i><span id="leg-label">funds</span></span>
+      <span class="credits" id="credits"></span>
+    </div>
+
+    <div class="card" id="card" hidden></div>
+  </body>
+  <script type="module" src="/src/main.js"></script>
+</html>
