@@ -43,6 +43,15 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 };
 
+const fmtEur = (v) => {
+  if (v == null || v === '' || isNaN(v) || !Number(v)) return null;
+  v = Number(v);
+  if (v >= 1e9) return '€' + +(v / 1e9).toFixed(v >= 1e10 ? 0 : 1) + 'B';
+  if (v >= 1e6) return '€' + +(v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M';
+  if (v >= 1e3) return '€' + Math.round(v / 1e3) + 'k';
+  return '€' + v;
+};
+
 /* ------------------------------------------------------------------ style */
 const MAP_STYLE = {
   version: 8,
@@ -91,10 +100,10 @@ const MAP_STYLE = {
 
 /* ------------------------------------------------------------------ state */
 let active = 'funds';
-const DATA = { funds: [], investors: [] };
+const DATA = { funds: [], investors: [], startups: [] };
 let COUNTRY = {};
 let current = [];
-const F = { q: '', type: '', country: '', stage: '', sector: '', ticket: '' };
+const F = { q: '', type: '', country: '', stage: '', sector: '', ticket: '', raised12: false };
 let map;
 let META = {};
 
@@ -108,9 +117,18 @@ const TICKETS = [
 ];
 
 const pass = (d) => {
-  if (F.q && !d.n.toLowerCase().includes(F.q)) return false;
-  if (F.type && d.t !== F.type) return false;
+  if (F.q && !(d.n || '').toLowerCase().includes(F.q)) return false;
   if (F.country && d.c !== F.country) return false;
+  if (active === 'startups') {
+    if (F.sector && !(d.se || []).some((s) => slug(s) === F.sector)) return false;
+    if (F.stage && !(d.last && canonStage(d.last.st) === F.stage)) return false;
+    if (F.raised12) {
+      const cutoff = Date.now() - 365 * 864e5;
+      if (!d.last || !d.last.d || new Date(d.last.d + 'T00:00:00Z').getTime() < cutoff) return false;
+    }
+    return true;
+  }
+  if (F.type && d.t !== F.type) return false;
   if (F.stage && !(d.st || []).some((s) => canonStage(s) === F.stage)) return false;
   if (F.sector && !(d.se || []).some((s) => slug(s) === F.sector)) return false;
   if (F.ticket) {
@@ -217,18 +235,23 @@ function refresh() {
   const src = map && map.getSource('pts');
   if (src) src.setData(fc(current));
   $('#count').textContent = current.length.toLocaleString('en-US');
-  $('#count-lbl').textContent = active === 'funds' ? 'funds' : 'investors';
+  $('#count-lbl').textContent = active;
 }
 
 /* ------------------------------------------------------------------ export */
 function toCSV() {
+  const key = (d, k) => k.split('.').reduce((o, p) => (o == null ? o : o[p]), d);
   const cols = active === 'funds'
     ? [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
        ['Sectors', 'se'], ['Check min (USD)', 'cmin'], ['Check max (USD)', 'cmax'], ['Portfolio', 'pc'],
        ['Exits', 'ex'], ['Led rounds', 'led'], ['Domain', 'd']]
-    : [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
+    : active === 'investors'
+    ? [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
        ['Sectors', 'se'], ['AUM (USD)', 'aum'], ['Fund size (USD)', 'fs'], ['Fund', 'fn'], ['Portfolio', 'pf'],
-       ['Partners', 'pt'], ['Website', 'w']];
+       ['Partners', 'pt'], ['Website', 'w']]
+    : [['Name', 'n'], ['Country', 'c'], ['City', 'ci'], ['Sectors', 'se'], ['Last round', 'last.st'],
+       ['Raised (EUR)', 'last.amt'], ['Last date', 'last.d'], ['Total raised (EUR)', 'tot'],
+       ['Rounds', 'r'], ['Investors', 'last.inv']];
   const esc = (v) => {
     if (v == null) return '';
     const s = Array.isArray(v) ? v.join('; ') : String(v);
@@ -236,7 +259,7 @@ function toCSV() {
   };
   const today = new Date().toISOString().slice(0, 10);
   const out = [cols.map((c) => c[0]).concat(['Verified', 'Export date']).join(',')];
-  for (const d of current) out.push(cols.map((c) => esc(d[c[1]])).concat([META.generated || '', today]).join(','));
+  for (const d of current) out.push(cols.map((c) => esc(key(d, c[1]))).concat([META.generated || '', today]).join(','));
   return out.join('\r\n');
 }
 
@@ -255,13 +278,25 @@ window.__toCSV = toCSV; // debug/test handle (mirrors window.__map)
 
 /* ------------------------------------------------------------------ filters */
 function buildFilters() {
-  const arr = DATA[active];
-  const tCount = {};
-  arr.forEach((d) => { if (d.t) tCount[d.t] = (tCount[d.t] || 0) + 1; });
-  const types = Object.entries(tCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  $('#f-type').innerHTML =
-    `<button class="chip${F.type === '' ? ' on' : ''}" data-type="">All</button>` +
-    types.map(([t]) => `<button class="chip${F.type === t ? ' on' : ''}" data-type="${t}">${typeLabel(t)}</button>`).join('');
+  const arr = DATA[active] || [];
+  const isStartup = active === 'startups';
+  $('#fg-type').hidden = isStartup;
+  $('#fg-ticket').hidden = isStartup;
+  $('#fg-raised').hidden = !isStartup;
+
+  if (isStartup) {
+    $('#f-type').innerHTML = '';
+    $('#f-ticket').innerHTML = '';
+  } else {
+    const tCount = {};
+    arr.forEach((d) => { if (d.t) tCount[d.t] = (tCount[d.t] || 0) + 1; });
+    const types = Object.entries(tCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    $('#f-type').innerHTML =
+      `<button class="chip${F.type === '' ? ' on' : ''}" data-type="">All</button>` +
+      types.map(([t]) => `<button class="chip${F.type === t ? ' on' : ''}" data-type="${t}">${typeLabel(t)}</button>`).join('');
+    $('#f-ticket').innerHTML =
+      TICKETS.map(([v, l]) => `<option value="${v}"${F.ticket === v ? ' selected' : ''}>${l}</option>`).join('');
+  }
 
   const cCount = {};
   arr.forEach((d) => { if (d.c) cCount[d.c] = (cCount[d.c] || 0) + 1; });
@@ -271,7 +306,10 @@ function buildFilters() {
     countries.map(([c, n]) => `<option value="${c}"${F.country === c ? ' selected' : ''}>${COUNTRY[c] || c} · ${n}</option>`).join('');
 
   const sCount = {};
-  arr.forEach((d) => (d.st || []).forEach((s) => { const k = canonStage(s); sCount[k] = (sCount[k] || 0) + 1; }));
+  arr.forEach((d) => {
+    const sts = isStartup ? (d.last && d.last.st ? [d.last.st] : []) : (d.st || []);
+    sts.forEach((s) => { const k = canonStage(s); sCount[k] = (sCount[k] || 0) + 1; });
+  });
   const stages = Object.entries(sCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
   $('#f-stage').innerHTML =
     stages.map(([s]) => `<button class="chip${F.stage === s ? ' on' : ''}" data-stage="${s}">${stageLabel(s)}</button>`).join('');
@@ -285,9 +323,6 @@ function buildFilters() {
   const sectors = Object.entries(secMap).sort((a, b) => b[1].n - a[1].n).slice(0, 10);
   $('#f-sector').innerHTML =
     sectors.map(([k, v]) => `<button class="chip${F.sector === k ? ' on' : ''}" data-sector="${k}">${cap(v.label)}</button>`).join('');
-
-  $('#f-ticket').innerHTML =
-    TICKETS.map(([v, l]) => `<option value="${v}"${F.ticket === v ? ' selected' : ''}>${l}</option>`).join('');
 }
 
 function bindUI() {
@@ -304,6 +339,7 @@ function bindUI() {
     F.sector = F.sector === b.dataset.sector ? '' : b.dataset.sector; buildFilters(); refresh();
   });
   $('#f-ticket').addEventListener('change', (e) => { F.ticket = e.target.value; refresh(); });
+  $('#f-raised').addEventListener('change', (e) => { F.raised12 = e.target.checked; refresh(); });
   $('#f-country').addEventListener('change', (e) => { F.country = e.target.value; refresh(); });
   let t;
   $('#q').addEventListener('input', (e) => {
@@ -311,8 +347,8 @@ function bindUI() {
     t = setTimeout(() => { F.q = e.target.value.trim().toLowerCase(); refresh(); }, 120);
   });
   $('#reset').addEventListener('click', () => {
-    F.q = ''; F.type = ''; F.country = ''; F.stage = ''; F.sector = ''; F.ticket = '';
-    $('#q').value = ''; buildFilters(); refresh();
+    F.q = ''; F.type = ''; F.country = ''; F.stage = ''; F.sector = ''; F.ticket = ''; F.raised12 = false;
+    $('#q').value = ''; $('#f-raised').checked = false; buildFilters(); refresh();
   });
   $('#export').addEventListener('click', exportCSV);
   $('#seg').addEventListener('click', (e) => {
@@ -329,11 +365,19 @@ function setLayer(kind) {
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  F.type = ''; F.country = ''; F.stage = '';
+  F.q = ''; F.type = ''; F.country = ''; F.stage = ''; F.sector = ''; F.ticket = ''; F.raised12 = false;
+  $('#q').value = ''; $('#f-raised').checked = false;
   $('#q').placeholder = `Search ${kind}…`;
   $('#leg-label').textContent = kind;
   $('#panel').hidden = false;
   closeCard();
+  if (kind === 'startups' && !DATA.startups.length) {
+    $('#count').textContent = '…';
+    fetch('/data/startups.json').then((r) => r.json())
+      .then((d) => { DATA.startups = d; buildFilters(); refresh(); stats(); })
+      .catch((e) => { console.error('startups load failed', e); });
+    return;
+  }
   buildFilters();
   refresh();
 }
@@ -343,13 +387,13 @@ function closeCard() { const c = $('#card'); if (c) c.hidden = true; }
 
 function openCard(d) {
   if (!d) return;
-  const isFund = active === 'funds';
+  const kind = active === 'funds' ? 'Fund' : active === 'investors' ? 'Investor' : 'Startup';
   const row = (k, v) => (v ? `<div class="kv"><div class="kv-k">${k}</div><div class="kv-v">${v}</div></div>` : '');
   const stages = (d.st || []).map(stageLabel).join(', ');
   const sectors = (d.se || []).map(cap).join(', ');
   const country = COUNTRY[d.c] || d.c || '';
   let body = '';
-  if (isFund) {
+  if (active === 'funds') {
     if (d.cmin || d.cmax) body += row('Check', `${fmtMoney(d.cmin) || '—'} – ${fmtMoney(d.cmax) || '—'}`);
     body += row('Thesis', stages || '—');
     body += row('Sectors', sectors);
@@ -357,7 +401,7 @@ function openCard(d) {
     body += row('Portfolio', d.pc ? d.pc.toLocaleString('en-US') + ' companies' : '');
     body += row('Exits', d.ex ? d.ex.toLocaleString('en-US') : '');
     body += row('Led rounds', d.led ? d.led.toLocaleString('en-US') : '');
-  } else {
+  } else if (active === 'investors') {
     body += row('AUM', fmtMoney(d.aum));
     body += row('Fund', d.fn ? `${d.fn}${d.fs ? ' · ' + fmtMoney(d.fs) : ''}` : fmtMoney(d.fs));
     body += row('Stages', stages);
@@ -366,23 +410,34 @@ function openCard(d) {
     body += row('Portfolio', (d.pf || []).join(', '));
     body += row('Partners', (d.pt || []).join(', '));
     body += row('Notes', d.desc);
+  } else {
+    const last = d.last || {};
+    body += row('Sectors', sectors);
+    body += row('Last round', last.st ? stageLabel(last.st) : '');
+    body += row('Raised', fmtEur(last.amt));
+    body += row('Date', fmtDate(last.d));
+    body += row('Total raised', fmtEur(d.tot));
+    body += row('Rounds', d.r ? String(d.r) : '');
+    body += row('Investors', (last.inv || d.inv || []).join(', '));
   }
   const link = d.w
     ? `<a class="card-link" href="${d.w}" target="_blank" rel="noopener">Website ↗</a>`
     : d.d
       ? `<a class="card-link" href="https://${d.d}" target="_blank" rel="noopener">${d.d} ↗</a>`
       : '';
+  const srcName = active === 'funds' ? 'fundraisingfox/data' : active === 'investors' ? 'vclist.org' : 'Tech.eu Funding Explorer';
+  const sub = typeLabel(d.t);
   $('#card').innerHTML = `
     <div class="card-head">
       <div>
-        <div class="card-kind">${isFund ? 'Fund' : 'Investor'} · ${typeLabel(d.t)}</div>
+        <div class="card-kind">${kind}${sub && sub !== '—' ? ' · ' + sub : ''}</div>
         <div class="card-name">${d.n}</div>
         <div class="card-city">${[d.ci, country].filter(Boolean).join(' · ')}</div>
       </div>
       <button class="card-x" id="card-x" aria-label="Close">×</button>
     </div>
     <div class="card-body">${body}${link}
-      <div class="card-src">Verified ${fmtDate(META.generated)} · Source: ${isFund ? 'fundraisingfox/data' : 'vclist.org'} (CC BY 4.0)</div>
+      <div class="card-src">Verified ${fmtDate(META.generated)} · Source: ${srcName} (CC BY 4.0)</div>
     </div>`;
   $('#card').hidden = false;
   $('#card-x').onclick = closeCard;
@@ -412,10 +467,14 @@ function spin() {
 function stats() {
   const cset = new Set([...DATA.funds.map((d) => d.c), ...DATA.investors.map((d) => d.c)]);
   cset.delete('');
-  $('#stats').innerHTML = `
+  let html = `
     <div class="stat"><b>${DATA.funds.length.toLocaleString('en-US')}</b><span>Funds</span></div>
     <div class="stat"><b>${DATA.investors.length.toLocaleString('en-US')}</b><span>Investors</span></div>
     <div class="stat"><b>${cset.size}</b><span>Countries</span></div>`;
+  if (DATA.startups.length) {
+    html += `<div class="stat"><b>${DATA.startups.length.toLocaleString('en-US')}</b><span>Startups</span></div>`;
+  }
+  $('#stats').innerHTML = html;
 }
 
 async function boot() {

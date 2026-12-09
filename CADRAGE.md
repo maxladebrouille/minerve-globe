@@ -43,8 +43,15 @@ les décisions qui commandent tout le build, pour que les phases 1+ ne se rouvre
 
 1. **Phase 1 — Données socle.** Modèle Postgres/PostGIS (§5.2), pipeline d'enrichissement (§6),
    contrôles qualité, snapshot daté. *C'est la phase qui porte la valeur (§6 : « la partie la plus
-   lourde du projet »).* À cadrer avec le périmètre *monde · sources ouvertes* : géocodage de masse,
-   dédoublonnage, registres ouverts.
+   lourde du projet »).*
+   **Démarré (2026-12-09)** — premier snapshot de tours, sur sources ouvertes (voir §5) :
+   `scripts/build-rounds.py` ingère **funding.tech.eu** (EU, CC BY) et **fundraisingfox rounds.csv**
+   (monde, CC BY) → `startups.json` (**22 040 startups EU géocodées**, dernier tour + investisseurs),
+   `coinvest.json` (300 paires) et `rounds-stats.json` (145 784 tours monde). Le globe expose une
+   couche **Startups** + le filtre **« levée < 12 mois »**. *Quota API tech.eu atteint (~385 pages/heure
+   par IP) : 38 500 des ~52 755 tours EU ingérés ; le run reprend ses pages manquantes au prochain
+   passage (cache).*
+   Reste : Postgres/PostGIS, dédoublonnage multi-sources, contrôle qualité, snapshot quotidien.
 2. **Phase 2 — MVP interne.** Backend + snapshot CDN + facettes serveur, fiches enrichies, SSO.
 3. **Phase 3 — Intelligence.** Chat NL→filtres (§5.4), insights VC (§3.4), classements, graphe de
    co-investissement (§7.2).

@@ -9,7 +9,9 @@ cream accent, Hanken Grotesk / JetBrains Mono.
 
 - **Funds** — 13,525 mapped, in 136 countries
 - **Investors** — 1,417 mapped
-- Toggle **Funds ↔ Investors**, filter by type, headquarters, stage, and search by name.
+- **Startups** — 22,040 mapped (Europe + UK), each with its last round, amount and investors
+- Toggle **Funds ↔ Investors ↔ Startups**, filter by type, headquarters, stage, sector, ticket, and search by name.
+- Startups layer: filter by **raised in the last 12 months**.
 - **Verified** date + source on every card; **Export CSV** of the current view.
 
 Cadrage et décisions produit (CDC §9.3) : [`CADRAGE.md`](./CADRAGE.md).
@@ -37,12 +39,15 @@ Two open datasets, both **CC BY 4.0** (attribution required):
 |---|---|---|
 | Funds | [fundraisingfox/data](https://github.com/fundraisingfox/data) `firms.csv` | 18,056 firms → 13,525 with a geocodable HQ city |
 | Investors | [vclist.org/data](https://vclist.org/data) | 1,423 investors → 1,417 geocoded |
+| Startups (EU) | [Tech.eu Funding Explorer](https://funding.tech.eu) API | 52,755 rounds → 22,040 companies geocoded, with per-round investors |
+| World rounds → insights | [fundraisingfox/data](https://github.com/fundraisingfox/data) `rounds.csv` | 145,784 company rounds (date, stage, amount) |
 
 HQ cities are geocoded offline against [`lutangar/cities.json`](https://github.com/lutangar/cities.json)
 (172k cities) with ISO-3166 country codes. Rebuild the payloads with:
 
 ```bash
 python3 scripts/build-data.py     # -> public/data/{funds,investors,countries}.json
+python3 scripts/build-rounds.py   # -> public/data/{startups,coinvest,rounds-stats}.json
 ```
 
 Tile data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
