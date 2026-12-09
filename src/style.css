@@ -162,6 +162,7 @@ canvas { outline: none; }
 .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important; }
 
 /* ---------- database ---------- */
+.db[hidden], .legend[hidden] { display: none; }
 .db {
   position: fixed; top: 62px; left: 0; right: 312px; bottom: 0; z-index: 12;
   display: flex; flex-direction: column; padding: 20px 22px 0; background: var(--dark);
