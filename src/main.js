@@ -94,15 +94,35 @@ let active = 'funds';
 const DATA = { funds: [], investors: [] };
 let COUNTRY = {};
 let current = [];
-const F = { q: '', type: '', country: '', stage: '' };
+const F = { q: '', type: '', country: '', stage: '', sector: '', ticket: '' };
 let map;
 let META = {};
+
+const TICKETS = [
+  ['', 'Any ticket'],
+  ['0-250k', 'Up to $250k', 0, 250000],
+  ['250k-1m', '$250k – $1M', 250000, 1000000],
+  ['1m-5m', '$1M – $5M', 1000000, 5000000],
+  ['5m-20m', '$5M – $20M', 5000000, 20000000],
+  ['20m+', '$20M+', 20000000, Infinity],
+];
 
 const pass = (d) => {
   if (F.q && !d.n.toLowerCase().includes(F.q)) return false;
   if (F.type && d.t !== F.type) return false;
   if (F.country && d.c !== F.country) return false;
   if (F.stage && !(d.st || []).some((s) => canonStage(s) === F.stage)) return false;
+  if (F.sector && !(d.se || []).some((s) => slug(s) === F.sector)) return false;
+  if (F.ticket) {
+    const t = TICKETS.find((x) => x[0] === F.ticket);
+    if (t) {
+      const lo = d.cmin != null && d.cmin !== '' ? Number(d.cmin) : null;
+      const hi = d.cmax != null && d.cmax !== '' ? Number(d.cmax) : null;
+      if (lo == null && hi == null) return false;
+      const a = lo == null ? 0 : lo, b = hi == null ? Infinity : hi;
+      if (!(a <= t[3] && b >= t[2])) return false;
+    }
+  }
   return true;
 };
 
@@ -255,6 +275,19 @@ function buildFilters() {
   const stages = Object.entries(sCount).sort((a, b) => b[1] - a[1]).slice(0, 6);
   $('#f-stage').innerHTML =
     stages.map(([s]) => `<button class="chip${F.stage === s ? ' on' : ''}" data-stage="${s}">${stageLabel(s)}</button>`).join('');
+
+  const secMap = {};
+  arr.forEach((d) => (d.se || []).forEach((s) => {
+    const k = slug(s);
+    if (!secMap[k]) secMap[k] = { label: s, n: 0 };
+    secMap[k].n++;
+  }));
+  const sectors = Object.entries(secMap).sort((a, b) => b[1].n - a[1].n).slice(0, 10);
+  $('#f-sector').innerHTML =
+    sectors.map(([k, v]) => `<button class="chip${F.sector === k ? ' on' : ''}" data-sector="${k}">${cap(v.label)}</button>`).join('');
+
+  $('#f-ticket').innerHTML =
+    TICKETS.map(([v, l]) => `<option value="${v}"${F.ticket === v ? ' selected' : ''}>${l}</option>`).join('');
 }
 
 function bindUI() {
@@ -266,6 +299,11 @@ function bindUI() {
     const b = e.target.closest('[data-stage]'); if (!b) return;
     F.stage = F.stage === b.dataset.stage ? '' : b.dataset.stage; buildFilters(); refresh();
   });
+  $('#f-sector').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sector]'); if (!b) return;
+    F.sector = F.sector === b.dataset.sector ? '' : b.dataset.sector; buildFilters(); refresh();
+  });
+  $('#f-ticket').addEventListener('change', (e) => { F.ticket = e.target.value; refresh(); });
   $('#f-country').addEventListener('change', (e) => { F.country = e.target.value; refresh(); });
   let t;
   $('#q').addEventListener('input', (e) => {
@@ -273,7 +311,7 @@ function bindUI() {
     t = setTimeout(() => { F.q = e.target.value.trim().toLowerCase(); refresh(); }, 120);
   });
   $('#reset').addEventListener('click', () => {
-    F.q = ''; F.type = ''; F.country = ''; F.stage = '';
+    F.q = ''; F.type = ''; F.country = ''; F.stage = ''; F.sector = ''; F.ticket = '';
     $('#q').value = ''; buildFilters(); refresh();
   });
   $('#export').addEventListener('click', exportCSV);
