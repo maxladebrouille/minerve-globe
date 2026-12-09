@@ -10,6 +10,9 @@ cream accent, Hanken Grotesk / JetBrains Mono.
 - **Funds** — 13,525 mapped, in 136 countries
 - **Investors** — 1,417 mapped
 - Toggle **Funds ↔ Investors**, filter by type, headquarters, stage, and search by name.
+- **Verified** date + source on every card; **Export CSV** of the current view.
+
+Cadrage et décisions produit (CDC §9.3) : [`CADRAGE.md`](./CADRAGE.md).
 
 ## Stack
 

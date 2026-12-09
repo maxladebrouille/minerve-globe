@@ -10,7 +10,7 @@ Builds public/data/{funds,investors,countries}.json from two open, CC BY 4.0 sou
 
 Run:  python3 scripts/build-data.py   (writes public/data/*.json)
 """
-import csv, io, json, os, pickle, unicodedata, urllib.request
+import csv, datetime, io, json, os, pickle, unicodedata, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "public", "data")
@@ -134,3 +134,13 @@ def dump(name, obj):
 dump("funds.json", funds)
 dump("investors.json", investors)
 dump("countries.json", cc2name)
+dump("meta.json", {
+    "generated": datetime.date.today().isoformat(),
+    "funds": len(funds), "investors": len(investors),
+    "sources": [
+        {"layer": "funds", "name": "fundraisingfox/data — firms.csv",
+         "url": "https://github.com/fundraisingfox/data", "license": "CC BY 4.0"},
+        {"layer": "investors", "name": "vclist.org — investors.json",
+         "url": "https://vclist.org/data", "license": "CC BY 4.0"},
+    ],
+})

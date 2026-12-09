@@ -36,6 +36,13 @@ const fmtMoney = (v) => {
   return '$' + v;
 };
 
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso + 'T00:00:00Z');
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+};
+
 /* ------------------------------------------------------------------ style */
 const MAP_STYLE = {
   version: 8,
@@ -89,6 +96,7 @@ let COUNTRY = {};
 let current = [];
 const F = { q: '', type: '', country: '', stage: '' };
 let map;
+let META = {};
 
 const pass = (d) => {
   if (F.q && !d.n.toLowerCase().includes(F.q)) return false;
@@ -192,6 +200,39 @@ function refresh() {
   $('#count-lbl').textContent = active === 'funds' ? 'funds' : 'investors';
 }
 
+/* ------------------------------------------------------------------ export */
+function toCSV() {
+  const cols = active === 'funds'
+    ? [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
+       ['Sectors', 'se'], ['Check min (USD)', 'cmin'], ['Check max (USD)', 'cmax'], ['Portfolio', 'pc'],
+       ['Exits', 'ex'], ['Led rounds', 'led'], ['Domain', 'd']]
+    : [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
+       ['Sectors', 'se'], ['AUM (USD)', 'aum'], ['Fund size (USD)', 'fs'], ['Fund', 'fn'], ['Portfolio', 'pf'],
+       ['Partners', 'pt'], ['Website', 'w']];
+  const esc = (v) => {
+    if (v == null) return '';
+    const s = Array.isArray(v) ? v.join('; ') : String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const out = [cols.map((c) => c[0]).concat(['Verified', 'Export date']).join(',')];
+  for (const d of current) out.push(cols.map((c) => esc(d[c[1]])).concat([META.generated || '', today]).join(','));
+  return out.join('\r\n');
+}
+
+function exportCSV() {
+  const blob = new Blob([toCSV()], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `minerve-globe-${active}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+window.__toCSV = toCSV; // debug/test handle (mirrors window.__map)
+
 /* ------------------------------------------------------------------ filters */
 function buildFilters() {
   const arr = DATA[active];
@@ -235,6 +276,7 @@ function bindUI() {
     F.q = ''; F.type = ''; F.country = ''; F.stage = '';
     $('#q').value = ''; buildFilters(); refresh();
   });
+  $('#export').addEventListener('click', exportCSV);
   $('#seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-layer]'); if (!b) return;
     setLayer(b.dataset.layer);
@@ -301,7 +343,9 @@ function openCard(d) {
       </div>
       <button class="card-x" id="card-x" aria-label="Close">×</button>
     </div>
-    <div class="card-body">${body}${link}</div>`;
+    <div class="card-body">${body}${link}
+      <div class="card-src">Verified ${fmtDate(META.generated)} · Source: ${isFund ? 'fundraisingfox/data' : 'vclist.org'} (CC BY 4.0)</div>
+    </div>`;
   $('#card').hidden = false;
   $('#card-x').onclick = closeCard;
 }
@@ -337,22 +381,24 @@ function stats() {
 }
 
 async function boot() {
-  $('#credits').innerHTML =
-    `Sources: <a href="https://github.com/fundraisingfox/data" target="_blank" rel="noopener">fundraisingfox</a> · ` +
-    `<a href="https://vclist.org" target="_blank" rel="noopener">vclist.org</a> (CC BY 4.0) · ` +
-    `Tiles <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` +
-    `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · ` +
-    `<a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre</a>`;
   try {
-    const [f, i, c] = await Promise.all([
+    const [f, i, c, m] = await Promise.all([
       fetch('/data/funds.json').then((r) => r.json()),
       fetch('/data/investors.json').then((r) => r.json()),
       fetch('/data/countries.json').then((r) => r.json()),
+      fetch('/data/meta.json').then((r) => r.json()),
     ]);
-    DATA.funds = f; DATA.investors = i; COUNTRY = c;
+    DATA.funds = f; DATA.investors = i; COUNTRY = c; META = m;
   } catch (e) {
     console.error('data load failed', e);
   }
+  $('#credits').innerHTML =
+    `Sources: <a href="https://github.com/fundraisingfox/data" target="_blank" rel="noopener">fundraisingfox</a> · ` +
+    `<a href="https://vclist.org" target="_blank" rel="noopener">vclist.org</a> (CC BY 4.0) · ` +
+    `verified ${fmtDate(META.generated)} · ` +
+    `Tiles <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` +
+    `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · ` +
+    `<a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre</a>`;
   stats();
   initMap();
   bindUI();
