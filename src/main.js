@@ -100,6 +100,7 @@ const MAP_STYLE = {
 
 /* ------------------------------------------------------------------ state */
 let active = 'funds';
+let view = 'globe';
 const DATA = { funds: [], investors: [], startups: [] };
 let COUNTRY = {};
 let current = [];
@@ -236,6 +237,7 @@ function refresh() {
   if (src) src.setData(fc(current));
   $('#count').textContent = current.length.toLocaleString('en-US');
   $('#count-lbl').textContent = active;
+  if (view === 'db') renderDB();
 }
 
 /* ------------------------------------------------------------------ export */
@@ -275,6 +277,81 @@ function exportCSV() {
   URL.revokeObjectURL(url);
 }
 window.__toCSV = toCSV; // debug/test handle (mirrors window.__map)
+
+/* ------------------------------------------------------------------ database */
+// Columns of the browseable table — mirrors the CSV view but human-readable.
+const COLS = {
+  funds: [
+    ['Company', (d) => d.n],
+    ['Type', (d) => typeLabel(d.t)],
+    ['Headquarters', (d) => [d.ci, COUNTRY[d.c] || d.c].filter(Boolean).join(', ')],
+    ['Founded', (d) => d.y],
+    ['Stages', (d) => (d.st || []).map(stageLabel).join(', ')],
+    ['Sectors', (d) => (d.se || []).map(cap).join(', ')],
+    ['Check', (d) => (d.cmin || d.cmax ? `${fmtMoney(d.cmin) || '—'}–${fmtMoney(d.cmax) || '—'}` : '')],
+    ['Portfolio', (d) => (d.pc ? d.pc.toLocaleString('en-US') : '')],
+    ['Exits', (d) => (d.ex ? d.ex.toLocaleString('en-US') : '')],
+    ['Website', (d) => d.d],
+  ],
+  investors: [
+    ['Investor', (d) => d.n],
+    ['Type', (d) => typeLabel(d.t)],
+    ['Headquarters', (d) => [d.ci, COUNTRY[d.c] || d.c].filter(Boolean).join(', ')],
+    ['AUM', (d) => fmtMoney(d.aum)],
+    ['Fund', (d) => [d.fn, fmtMoney(d.fs)].filter(Boolean).join(' · ')],
+    ['Stages', (d) => (d.st || []).map(stageLabel).join(', ')],
+    ['Sectors', (d) => (d.se || []).map(cap).join(', ')],
+    ['Portfolio', (d) => (d.pf || []).join(', ')],
+    ['Partners', (d) => (d.pt || []).join(', ')],
+    ['Website', (d) => d.w],
+  ],
+  startups: [
+    ['Company', (d) => d.n],
+    ['Headquarters', (d) => [d.ci, COUNTRY[d.c] || d.c].filter(Boolean).join(', ')],
+    ['Sectors', (d) => (d.se || []).map(cap).join(', ')],
+    ['Last round', (d) => (d.last && d.last.st ? stageLabel(d.last.st) : '')],
+    ['Raised', (d) => fmtEur(d.last && d.last.amt)],
+    ['Date', (d) => fmtDate(d.last && d.last.d)],
+    ['Total raised', (d) => fmtEur(d.tot)],
+    ['Rounds', (d) => (d.r ? String(d.r) : '')],
+    ['Investors', (d) => ((d.last && d.last.inv) || d.inv || []).join(', ')],
+  ],
+};
+const DB_MAX = 500; // ponytail: DOM render cap — narrow the search or Export CSV for the full set
+const html = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderDB() {
+  if (view !== 'db') return;
+  const cols = COLS[active] || [];
+  $('#db-head').innerHTML = '<tr>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>';
+  const shown = current.slice(0, DB_MAX);
+  let rows = shown.map((d, i) =>
+    `<tr data-i="${i}">` + cols.map((c, j) =>
+      `<td${j === 0 ? ' class="c-name"' : ''}>${html(c[1](d))}</td>`).join('') + '</tr>').join('');
+  if (current.length > shown.length) {
+    rows += `<tr class="db-more"><td colspan="${cols.length}">Showing ${shown.length.toLocaleString('en-US')} of ${current.length.toLocaleString('en-US')} · narrow the search, or Export CSV for all</td></tr>`;
+  }
+  $('#db-body').innerHTML = rows;
+  $('#db-count').textContent = current.length.toLocaleString('en-US');
+  $('#db-label').textContent = active;
+}
+
+function setView(v) {
+  if (v === view) return;
+  view = v;
+  document.querySelectorAll('#view .seg-btn').forEach((b) => {
+    const on = b.dataset.view === v;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const isDB = v === 'db';
+  $('#db').hidden = !isDB;
+  $('.hero').hidden = isDB;
+  $('.legend').hidden = isDB;
+  $('#map').style.visibility = isDB ? 'hidden' : 'visible';
+  closeCard();
+  if (isDB) refresh();
+}
 
 /* ------------------------------------------------------------------ filters */
 function buildFilters() {
@@ -351,9 +428,18 @@ function bindUI() {
     $('#q').value = ''; $('#f-raised').checked = false; buildFilters(); refresh();
   });
   $('#export').addEventListener('click', exportCSV);
+  $('#db-export').addEventListener('click', exportCSV);
+  $('#db-body').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-i]');
+    if (tr) openCard(current[Number(tr.dataset.i)]);
+  });
   $('#seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-layer]'); if (!b) return;
     setLayer(b.dataset.layer);
+  });
+  $('#view').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-view]'); if (!b) return;
+    setView(b.dataset.view);
   });
 }
 
@@ -450,7 +536,7 @@ function spin() {
   let last = performance.now();
   const step = (now) => {
     const dt = now - last; last = now;
-    if (spinOn && !document.hidden) {
+    if (spinOn && view === 'globe' && !document.hidden) {
       const d = Math.min(dt, 64); // clamp so a slow frame never stalls the spin
       const c = map.getCenter();
       map.setCenter([c.lng + (d / 1000) * 2.4, c.lat]);
@@ -496,10 +582,12 @@ async function boot() {
     `Tiles <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` +
     `© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · ` +
     `<a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre</a>`;
+  $('#db-verified').textContent = fmtDate(META.generated);
   stats();
   initMap();
   bindUI();
   buildFilters();
+  refresh(); // populate count + current view without waiting for map tiles (§Database works offline)
 }
 
 boot();

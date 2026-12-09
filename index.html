@@ -26,6 +26,10 @@
         <span class="brand-name">MINERVE</span><span class="brand-tag">GLOBE</span>
       </a>
       <div class="head-right">
+        <div class="seg" id="view" role="tablist" aria-label="View">
+          <button class="seg-btn on" data-view="globe" role="tab" aria-selected="true">Globe</button>
+          <button class="seg-btn" data-view="db" role="tab" aria-selected="false">Database</button>
+        </div>
         <div class="seg" id="seg" role="tablist" aria-label="Layer">
           <button class="seg-btn on" data-layer="funds" role="tab" aria-selected="true">Funds</button>
           <button class="seg-btn" data-layer="investors" role="tab" aria-selected="false">Investors</button>
@@ -78,6 +82,22 @@
     </div>
 
     <div class="card" id="card" hidden></div>
+
+    <section class="db" id="db" hidden>
+      <div class="db-top">
+        <div class="db-meta">
+          <b id="db-count">0</b> <span id="db-label">funds</span>
+          <span class="db-vsep">·</span> verified <span id="db-verified"></span>
+        </div>
+        <button class="db-export" id="db-export">⤓ Export CSV</button>
+      </div>
+      <div class="db-scroll">
+        <table class="db-table">
+          <thead id="db-head"></thead>
+          <tbody id="db-body"></tbody>
+        </table>
+      </div>
+    </section>
   </body>
   <script type="module" src="/src/main.js"></script>
 </html>

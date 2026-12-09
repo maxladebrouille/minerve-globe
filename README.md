@@ -11,6 +11,7 @@ cream accent, Hanken Grotesk / JetBrains Mono.
 - **Investors** — 1,417 mapped
 - **Startups** — 22,040 mapped (Europe + UK), each with its last round, amount and investors
 - Toggle **Funds ↔ Investors ↔ Startups**, filter by type, headquarters, stage, sector, ticket, and search by name.
+- **Database** tab — the current filtered view as a browseable table (same filters, click a row for the card, Export CSV).
 - Startups layer: filter by **raised in the last 12 months**.
 - **Verified** date + source on every card; **Export CSV** of the current view.
 
