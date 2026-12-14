@@ -89,7 +89,11 @@
           <b id="db-count">0</b> <span id="db-label">funds</span>
           <span class="db-vsep">·</span> verified <span id="db-verified"></span>
         </div>
-        <button class="db-export" id="db-export">⤓ Export CSV</button>
+        <div class="db-actions">
+          <button class="db-cols" id="db-cols-btn" aria-haspopup="true">⚙ Columns</button>
+          <button class="db-export" id="db-export">⤓ Export CSV</button>
+          <div class="db-cols-menu" id="db-cols-menu" hidden></div>
+        </div>
       </div>
       <div class="db-scroll">
         <table class="db-table">

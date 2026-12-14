@@ -241,27 +241,52 @@ function refresh() {
 }
 
 /* ------------------------------------------------------------------ export */
+function hostOf(url) {
+  if (!url) return '';
+  try { return new URL(/^https?:/.test(url) ? url : 'https://' + url).hostname.replace(/^www\./, ''); }
+  catch (e) { return ''; }
+}
+// CSV columns per layer — the column picker toggles which ones get exported.
+const CSV_COLS = {
+  funds: [
+    ['n', 'Name', (d) => d.n], ['t', 'Type', (d) => d.t], ['c', 'Country', (d) => d.c], ['ci', 'City', (d) => d.ci],
+    ['y', 'Founded', (d) => d.y], ['st', 'Stages', (d) => d.st], ['se', 'Sectors', (d) => d.se],
+    ['cmin', 'Check min (USD)', (d) => d.cmin], ['cmax', 'Check max (USD)', (d) => d.cmax], ['pc', 'Portfolio', (d) => d.pc],
+    ['ex', 'Exits', (d) => d.ex], ['led', 'Led rounds', (d) => d.led], ['d', 'Domain', (d) => d.d],
+  ],
+  investors: [
+    ['n', 'Name', (d) => d.n], ['t', 'Type', (d) => d.t], ['c', 'Country', (d) => d.c], ['ci', 'City', (d) => d.ci],
+    ['y', 'Founded', (d) => d.y], ['st', 'Stages', (d) => d.st], ['se', 'Sectors', (d) => d.se],
+    ['aum', 'AUM (USD)', (d) => d.aum], ['fs', 'Fund size (USD)', (d) => d.fs], ['fn', 'Fund', (d) => d.fn],
+    ['pf', 'Portfolio', (d) => d.pf], ['pt', 'Partners', (d) => d.pt], ['w', 'Website', (d) => d.w],
+  ],
+  startups: [
+    ['n', 'Name', (d) => d.n], ['c', 'Country', (d) => d.c], ['ci', 'City', (d) => d.ci], ['se', 'Sectors', (d) => d.se],
+    ['ls', 'Last round', (d) => d.last && d.last.st], ['la', 'Raised (EUR)', (d) => d.last && d.last.amt],
+    ['ld', 'Last date', (d) => d.last && d.last.d], ['tot', 'Total raised (EUR)', (d) => d.tot],
+    ['r', 'Rounds', (d) => d.r], ['inv', 'Investors', (d) => (d.last && d.last.inv) || d.inv],
+  ],
+};
+const csvSel = {
+  funds: new Set(CSV_COLS.funds.map((c) => c[0])),
+  investors: new Set(CSV_COLS.investors.map((c) => c[0])),
+  startups: new Set(CSV_COLS.startups.map((c) => c[0])),
+};
+const esc = (v) => {
+  if (v == null) return '';
+  const s = Array.isArray(v) ? v.join('; ') : String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+function renderColsMenu() {
+  const el = $('#db-cols-menu'); if (!el) return;
+  el.innerHTML = CSV_COLS[active].map((c) =>
+    `<label class="col-opt"><input type="checkbox" data-col="${c[0]}"${csvSel[active].has(c[0]) ? ' checked' : ''}><span>${html(c[1])}</span></label>`).join('');
+}
 function toCSV() {
-  const key = (d, k) => k.split('.').reduce((o, p) => (o == null ? o : o[p]), d);
-  const cols = active === 'funds'
-    ? [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
-       ['Sectors', 'se'], ['Check min (USD)', 'cmin'], ['Check max (USD)', 'cmax'], ['Portfolio', 'pc'],
-       ['Exits', 'ex'], ['Led rounds', 'led'], ['Domain', 'd']]
-    : active === 'investors'
-    ? [['Name', 'n'], ['Type', 't'], ['Country', 'c'], ['City', 'ci'], ['Founded', 'y'], ['Stages', 'st'],
-       ['Sectors', 'se'], ['AUM (USD)', 'aum'], ['Fund size (USD)', 'fs'], ['Fund', 'fn'], ['Portfolio', 'pf'],
-       ['Partners', 'pt'], ['Website', 'w']]
-    : [['Name', 'n'], ['Country', 'c'], ['City', 'ci'], ['Sectors', 'se'], ['Last round', 'last.st'],
-       ['Raised (EUR)', 'last.amt'], ['Last date', 'last.d'], ['Total raised (EUR)', 'tot'],
-       ['Rounds', 'r'], ['Investors', 'last.inv']];
-  const esc = (v) => {
-    if (v == null) return '';
-    const s = Array.isArray(v) ? v.join('; ') : String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
+  const cs = CSV_COLS[active].filter((c) => csvSel[active].has(c[0]));
   const today = new Date().toISOString().slice(0, 10);
-  const out = [cols.map((c) => c[0]).concat(['Verified', 'Export date']).join(',')];
-  for (const d of current) out.push(cols.map((c) => esc(key(d, c[1]))).concat([META.generated || '', today]).join(','));
+  const out = [cs.map((c) => c[1]).concat(['Verified', 'Export date']).join(',')];
+  for (const d of current) out.push(cs.map((c) => esc(c[2](d))).concat([META.generated || '', today]).join(','));
   return out.join('\r\n');
 }
 
@@ -320,14 +345,24 @@ const COLS = {
 const DB_MAX = 500; // ponytail: DOM render cap — narrow the search or Export CSV for the full set
 const html = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+function logoHtml(d) {
+  const host = active === 'funds' ? (d.d || '') : active === 'investors' ? hostOf(d.w) : '';
+  const mono = String(d.n || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '?';
+  const img = host
+    ? `<img loading="lazy" alt="" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64" onerror="this.remove()">`
+    : '';
+  return `<span class="db-logo" aria-hidden="true">${html(mono)}${img}</span>`;
+}
+
 function renderDB() {
   if (view !== 'db') return;
   const cols = COLS[active] || [];
   $('#db-head').innerHTML = '<tr>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>';
   const shown = current.slice(0, DB_MAX);
   let rows = shown.map((d, i) =>
-    `<tr data-i="${i}">` + cols.map((c, j) =>
-      `<td${j === 0 ? ' class="c-name"' : ''}>${html(c[1](d))}</td>`).join('') + '</tr>').join('');
+    `<tr data-i="${i}">` + cols.map((c, j) => (j === 0
+      ? `<td class="c-name">${logoHtml(d)}${html(c[1](d))}</td>`
+      : `<td>${html(c[1](d))}</td>`)).join('') + '</tr>').join('');
   if (current.length > shown.length) {
     rows += `<tr class="db-more"><td colspan="${cols.length}">Showing ${shown.length.toLocaleString('en-US')} of ${current.length.toLocaleString('en-US')} · narrow the search, or Export CSV for all</td></tr>`;
   }
@@ -432,6 +467,21 @@ function bindUI() {
   $('#db-body').addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-i]');
     if (tr) openCard(current[Number(tr.dataset.i)]);
+  });
+  $('#db-cols-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m = $('#db-cols-menu'); if (!m) return;
+    renderColsMenu();
+    m.hidden = !m.hidden;
+  });
+  $('#db-cols-menu').addEventListener('click', (e) => {
+    const box = e.target.closest('input[data-col]'); if (!box) return;
+    const s = csvSel[active];
+    if (box.checked) s.add(box.dataset.col); else s.delete(box.dataset.col);
+  });
+  document.addEventListener('click', (e) => {
+    const m = $('#db-cols-menu');
+    if (m && !m.hidden && !e.target.closest('.db-actions')) m.hidden = true;
   });
   $('#seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-layer]'); if (!b) return;
